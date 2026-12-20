@@ -1,0 +1,188 @@
+# ============================================================================
+# Pipeline CI/CD de AgendaTurnos
+# Flujo: build -> test -> deploy (solo en main)
+# El deploy es una simulación controlada dentro del runner de GitHub:
+# no se publica el sitio en ningún servidor externo.
+# ============================================================================
+name: CI/CD AgendaTurnos
+
+# Disparadores: cada push a main y cada pull request hacia main.
+# workflow_dispatch permite ejecutarlo a mano desde la pestaña Actions.
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+# El token del workflow solo puede leer el repositorio (mínimo privilegio).
+permissions:
+  contents: read
+
+# Evita que dos ejecuciones de la misma rama se pisen; la más nueva cancela a la anterior.
+concurrency:
+  group: agendaturnos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+
+  # --------------------------------------------------------------------------
+  # Job 1: BUILD
+  # Valida el docker-compose.yml y construye la imagen una sola vez.
+  # La imagen se guarda como artefacto para que test y deploy usen la misma.
+  # --------------------------------------------------------------------------
+  build:
+    name: Build de la imagen
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar el repositorio
+        uses: actions/checkout@v7
+
+      - name: Validar docker-compose.yml
+        run: docker compose config --quiet && echo "docker-compose.yml válido"
+
+      - name: Construir la imagen (etiqueta = commit)
+        run: docker build -t agendaturnos:${{ github.sha }} .
+
+      - name: Mostrar la imagen construida
+        run: docker image ls agendaturnos
+
+      - name: Exportar la imagen a un archivo
+        run: docker save agendaturnos:${{ github.sha }} | gzip > imagen.tar.gz
+
+      - name: Guardar la imagen como artefacto
+        uses: actions/upload-artifact@v7
+        with:
+          name: imagen-agendaturnos
+          path: imagen.tar.gz
+          retention-days: 1
+
+  # --------------------------------------------------------------------------
+  # Job 2: TEST
+  # needs: build -> solo comienza si el build terminó bien.
+  # Levanta la imagen y comprueba el contenido, verificacion.html y el 404.
+  # --------------------------------------------------------------------------
+  test:
+    name: Pruebas del contenido
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Descargar la imagen del job build
+        uses: actions/download-artifact@v8
+        with:
+          name: imagen-agendaturnos
+
+      - name: Cargar la imagen en Docker
+        run: gunzip -c imagen.tar.gz | docker load
+
+      - name: Iniciar un contenedor de prueba
+        run: docker run -d --name agendaturnos-test -p 8080:80 agendaturnos:${{ github.sha }}
+
+      - name: Esperar a que Nginx responda (máximo 10 intentos)
+        run: |
+          for i in $(seq 1 10); do
+            if curl -fs http://localhost:8080/ > /dev/null; then echo "Responde en el intento $i"; exit 0; fi
+            sleep 2
+          done
+          echo "El servicio no respondió"; exit 1
+
+      - name: Probar la página principal (código 200 y contenido mínimo)
+        run: |
+          curl -fs http://localhost:8080/ -o index.html
+          for texto in "AgendaTurnos" "Especialidades" "Horarios disponibles" "Solicitud de hora"; do
+            grep -q "$texto" index.html && echo "OK: $texto" || { echo "Falta: $texto"; exit 1; }
+          done
+
+      - name: Probar verificacion.html (código 200 y estado OK)
+        run: |
+          curl -fs http://localhost:8080/verificacion.html -o verificacion.html
+          grep -q "Estado: OK" verificacion.html && echo "verificacion.html responde Estado: OK"
+
+      - name: Probar una ruta inexistente (debe responder 404)
+        run: |
+          codigo=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/ruta-inexistente)
+          echo "Código recibido: $codigo"
+          test "$codigo" = "404"
+
+      - name: Logs del contenedor de prueba
+        if: always()          # se muestran aunque falle una prueba
+        run: docker logs agendaturnos-test
+
+      - name: Eliminar el contenedor de prueba
+        if: always()
+        run: docker rm -f agendaturnos-test
+
+  # --------------------------------------------------------------------------
+  # Job 3: DEPLOY (simulado, entorno development)
+  # needs: test -> solo si las pruebas pasaron.
+  # if -> solo con push a main; en un pull request este job se omite.
+  # Despliega la misma imagen probada, la verifica, captura logs y métricas
+  # y al final elimina el entorno.
+  # --------------------------------------------------------------------------
+  deploy:
+    name: Deploy controlado (desarrollo)
+    runs-on: ubuntu-latest
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    environment: development
+    steps:
+      - name: Descargar el repositorio
+        uses: actions/checkout@v7
+
+      - name: Descargar la imagen probada
+        uses: actions/download-artifact@v8
+        with:
+          name: imagen-agendaturnos
+
+      - name: Cargar la imagen y etiquetarla para Compose
+        run: |
+          gunzip -c imagen.tar.gz | docker load
+          docker tag agendaturnos:${{ github.sha }} agendaturnos:1.0.0
+
+      - name: Levantar el servicio y esperar el healthcheck
+        run: docker compose up -d --no-build --wait --wait-timeout 60
+
+      - name: Estado del servicio
+        run: docker compose ps | tee evidencias/compose-ps.txt
+
+      - name: Verificar verificacion.html
+        run: curl -fs http://localhost:8080/verificacion.html | tee evidencias/verificacion.html
+
+      - name: Métricas con el servicio recién iniciado
+        run: docker stats --no-stream agendaturnos | tee evidencias/stats-1-inicio.txt
+
+      - name: Generar 20 solicitudes y guardar código y tiempo
+        run: |
+          for i in $(seq 1 20); do
+            curl -s -o /dev/null -w "%{http_code} %{time_total}\n" http://localhost:8080/ >> evidencias/respuestas.txt
+          done
+          cat evidencias/respuestas.txt
+
+      - name: Validar que las 20 respuestas sean 200
+        run: |
+          if grep -qv "^200 " evidencias/respuestas.txt; then echo "Hay respuestas distintas de 200"; exit 1; fi
+          echo "Las 20 respuestas fueron 200"
+
+      - name: Métricas después de las solicitudes
+        run: docker stats --no-stream agendaturnos | tee evidencias/stats-2-carga.txt
+
+      - name: Métricas tras 15 segundos sin solicitudes
+        run: |
+          sleep 15
+          docker stats --no-stream agendaturnos | tee evidencias/stats-3-reposo.txt
+
+      - name: Guardar los logs del contenedor
+        if: always()
+        run: docker logs agendaturnos > evidencias/logs.txt 2>&1 || true
+
+      - name: Publicar las evidencias como artefacto
+        if: always()          # se publican aunque falle algún paso
+        uses: actions/upload-artifact@v7
+        with:
+          name: evidencias-deploy-${{ github.run_number }}
+          path: evidencias/
+          retention-days: 14
+
+      - name: Detener y eliminar el entorno
+        if: always()
+        run: docker compose down

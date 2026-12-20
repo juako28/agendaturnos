@@ -1,0 +1,14 @@
+# Variables de entorno y credenciales
+.env
+.env.*
+
+# Archivos generados al ejecutar el proyecto
+evidencias/*.txt
+evidencias/*.html
+*.log
+
+# Editores y sistema operativo
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

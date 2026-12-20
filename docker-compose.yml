@@ -1,0 +1,24 @@
+# Servicio AgendaTurnos para el entorno de desarrollo simulado
+# Uso: docker compose up -d --build   ->   http://localhost:8080
+
+services:
+  web:
+    build: .
+    image: agendaturnos:1.0.0
+    container_name: agendaturnos        # nombre fijo para usar docker logs / docker stats
+    ports:
+      - "8080:80"                       # puerto del equipo : puerto de Nginx
+    healthcheck:                        # revisa que la ruta de verificación responda
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/verificacion.html"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    mem_limit: 128m                     # límite de memoria para la simulación
+    cpus: 0.50                          # medio núcleo como máximo
+    restart: unless-stopped             # se reinicia si falla, salvo que se detenga a mano
+    logging:                            # rotación para que los logs no crezcan sin límite
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

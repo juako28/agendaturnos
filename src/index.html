@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AgendaTurnos</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header>
+    <h1>AgendaTurnos</h1>
+    <p>Red de centros de atención ambulatoria - información y solicitud de horas</p>
+  </header>
+
+  <main>
+    <p class="estado">Estado del servicio: <span id="estado">verificando...</span></p>
+
+    <section>
+      <h2>Especialidades</h2>
+      <ul>
+        <li>Medicina general</li>
+        <li>Pediatría</li>
+        <li>Ginecología</li>
+        <li>Traumatología</li>
+        <li>Dermatología</li>
+        <li>Kinesiología</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Horarios disponibles</h2>
+      <p class="nota">Horarios de ejemplo (datos simulados).</p>
+      <table>
+        <tr><th>Fecha</th><th>Hora</th><th>Especialidad</th><th>Centro</th></tr>
+        <tr><td>Lunes</td><td>09:00</td><td>Medicina general</td><td>Centro Norte</td></tr>
+        <tr><td>Lunes</td><td>11:30</td><td>Pediatría</td><td>Centro Sur</td></tr>
+        <tr><td>Martes</td><td>10:00</td><td>Traumatología</td><td>Centro Norte</td></tr>
+        <tr><td>Miércoles</td><td>15:00</td><td>Ginecología</td><td>Centro Oriente</td></tr>
+        <tr><td>Jueves</td><td>08:30</td><td>Dermatología</td><td>Centro Sur</td></tr>
+        <tr><td>Viernes</td><td>16:00</td><td>Kinesiología</td><td>Centro Oriente</td></tr>
+      </table>
+    </section>
+
+    <section>
+      <h2>Solicitud de hora</h2>
+      <p class="nota">Formulario de demostración: la solicitud no se envía.</p>
+      <form id="formulario">
+        <label for="nombre">Nombre</label>
+        <input type="text" id="nombre" required>
+
+        <label for="especialidad">Especialidad</label>
+        <select id="especialidad">
+          <option>Medicina general</option>
+          <option>Pediatría</option>
+          <option>Ginecología</option>
+          <option>Traumatología</option>
+          <option>Dermatología</option>
+          <option>Kinesiología</option>
+        </select>
+
+        <label for="fecha">Fecha preferida</label>
+        <input type="date" id="fecha">
+
+        <button type="submit">Solicitar hora</button>
+      </form>
+      <p id="mensaje"></p>
+    </section>
+  </main>
+
+  <footer>AgendaTurnos versión 1.0.0</footer>
+
+  <script>
+    // Revisa la ruta de verificación para mostrar el estado del servicio
+    fetch("verificacion.html")
+      .then(function (r) {
+        document.getElementById("estado").textContent = r.ok ? "operativo" : "con problemas";
+      })
+      .catch(function () {
+        document.getElementById("estado").textContent = "sin respuesta";
+      });
+
+    // El formulario no envía datos, solo muestra un mensaje
+    document.getElementById("formulario").addEventListener("submit", function (e) {
+      e.preventDefault();
+      document.getElementById("mensaje").textContent =
+        "Solicitud registrada solo como prueba. Este formulario no envía información.";
+    });
+  </script>
+</body>
+</html>
